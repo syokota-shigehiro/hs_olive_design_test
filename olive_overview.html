@@ -1,0 +1,726 @@
+<!doctype html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>olive（認証付きVLAN）全体像｜WLC・L3・L2・APの役割と設定ポイント</title>
+  <style>
+    :root{
+      --bg:#0b1020;
+      --panel:#111a33;
+      --panel2:#0f1730;
+      --text:#eaf0ff;
+      --muted:#b9c4e5;
+      --line:#2a3a74;
+      --accent:#7aa7ff;
+      --ok:#68f5b3;
+      --warn:#ffd27a;
+      --bad:#ff7a9d;
+
+      --chip1:#2b3d78;
+      --chip2:#163a4a;
+      --chip3:#3a2a64;
+
+      --shadow: 0 10px 30px rgba(0,0,0,.35);
+      --radius: 18px;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+      --sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", "Noto Sans JP", "Hiragino Sans", "Yu Gothic UI", "Meiryo", Arial, sans-serif;
+    }
+
+    *{box-sizing:border-box}
+    html,body{height:100%}
+    body{
+      margin:0;
+      font-family:var(--sans);
+      color:var(--text);
+      background:
+        radial-gradient(1200px 700px at 15% 10%, rgba(122,167,255,.18), transparent 60%),
+        radial-gradient(900px 600px at 85% 20%, rgba(104,245,179,.10), transparent 60%),
+        radial-gradient(900px 600px at 60% 90%, rgba(255,210,122,.10), transparent 60%),
+        linear-gradient(180deg, #070a14 0%, var(--bg) 40%, #050810 100%);
+      overflow-x:hidden;
+    }
+
+    a{color:var(--accent)}
+    .wrap{max-width:1200px;margin:0 auto;padding:28px 18px 64px}
+    header{
+      display:flex; gap:14px; align-items:flex-start; justify-content:space-between;
+      margin-bottom:18px;
+    }
+    .title{
+      display:flex; flex-direction:column; gap:10px;
+    }
+    h1{
+      margin:0;
+      font-size: clamp(20px, 2.4vw, 34px);
+      line-height:1.15;
+      letter-spacing:.2px;
+    }
+    .sub{
+      color:var(--muted);
+      line-height:1.6;
+      font-size: 14.5px;
+      max-width: 78ch;
+    }
+    .meta{
+      display:flex; flex-wrap:wrap; gap:8px; justify-content:flex-end;
+      padding-top:6px;
+    }
+    .chip{
+      border:1px solid rgba(255,255,255,.10);
+      background:linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+      border-radius:999px;
+      padding:7px 10px;
+      color:var(--muted);
+      font-size:12.5px;
+      white-space:nowrap;
+      box-shadow: 0 8px 18px rgba(0,0,0,.18);
+    }
+    .chip b{color:var(--text); font-weight:650}
+    .chip .k{font-family:var(--mono); font-size:12px; color:rgba(234,240,255,.95)}
+
+    .grid{
+      display:grid;
+      grid-template-columns: 1.2fr .8fr;
+      gap:14px;
+      align-items:start;
+      margin-top:14px;
+    }
+
+    @media (max-width: 980px){
+      .grid{grid-template-columns:1fr}
+      .meta{justify-content:flex-start}
+    }
+
+    .card{
+      background: linear-gradient(180deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+      border:1px solid rgba(255,255,255,.10);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      overflow:hidden;
+    }
+    .card .hd{
+      padding:14px 16px;
+      background: linear-gradient(90deg, rgba(122,167,255,.12), rgba(104,245,179,.06) 60%, rgba(255,210,122,.06));
+      border-bottom:1px solid rgba(255,255,255,.08);
+      display:flex; align-items:center; justify-content:space-between; gap:10px;
+    }
+    .card .hd h2{
+      margin:0;
+      font-size: 15.5px;
+      letter-spacing:.2px;
+    }
+    .card .bd{padding:14px 16px}
+    .note{
+      color:var(--muted);
+      font-size: 13.5px;
+      line-height:1.65;
+      margin:0;
+    }
+
+    .legend{
+      display:flex; flex-wrap:wrap; gap:10px;
+      margin-top:10px;
+    }
+    .pill{
+      padding:8px 10px;
+      border-radius:999px;
+      border:1px solid rgba(255,255,255,.12);
+      background: rgba(17,26,51,.65);
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+    .pill b{color:var(--text)}
+    .pill .mono{font-family:var(--mono); font-size:12px; color:rgba(234,240,255,.95)}
+
+    /* --- SVG diagram wrapper --- */
+    .diagram{
+      padding:12px 12px 6px;
+      background: radial-gradient(900px 520px at 30% 10%, rgba(122,167,255,.10), transparent 55%),
+                  radial-gradient(800px 520px at 80% 40%, rgba(104,245,179,.08), transparent 55%),
+                  radial-gradient(800px 520px at 60% 90%, rgba(255,210,122,.06), transparent 55%),
+                  rgba(11,16,32,.55);
+      border-top:1px solid rgba(255,255,255,.06);
+    }
+    svg{width:100%;height:auto;display:block}
+    .svg-text{font-family:var(--sans); fill:var(--text)}
+    .svg-muted{fill:rgba(234,240,255,.78)}
+    .svg-mono{font-family:var(--mono); fill:rgba(234,240,255,.92)}
+    .box{
+      fill: rgba(17,26,51,.85);
+      stroke: rgba(255,255,255,.16);
+      stroke-width: 1.2;
+      filter: drop-shadow(0px 14px 22px rgba(0,0,0,.35));
+    }
+    .box2{
+      fill: rgba(15,23,48,.85);
+      stroke: rgba(255,255,255,.14);
+      stroke-width: 1.2;
+      filter: drop-shadow(0px 14px 22px rgba(0,0,0,.30));
+    }
+    .tag{
+      fill: rgba(122,167,255,.14);
+      stroke: rgba(122,167,255,.35);
+      stroke-width:1;
+    }
+    .tag2{
+      fill: rgba(104,245,179,.10);
+      stroke: rgba(104,245,179,.30);
+      stroke-width:1;
+    }
+    .tag3{
+      fill: rgba(255,210,122,.10);
+      stroke: rgba(255,210,122,.30);
+      stroke-width:1;
+    }
+
+    .flow-auth{stroke: rgba(122,167,255,.95); stroke-width:3.2; fill:none; stroke-dasharray: 9 7;}
+    .flow-data{stroke: rgba(104,245,179,.95); stroke-width:3.4; fill:none;}
+    .flow-mgmt{stroke: rgba(255,210,122,.95); stroke-width:3.2; fill:none; stroke-dasharray: 3 6;}
+    .flow-thin{stroke: rgba(234,240,255,.35); stroke-width:2; fill:none;}
+
+    .label{
+      font-size: 15px;
+      font-weight: 700;
+      letter-spacing: .2px;
+    }
+    .small{
+      font-size: 12.8px;
+      letter-spacing:.1px;
+    }
+
+    /* --- Accordion (details/summary) --- */
+    details{
+      border:1px solid rgba(255,255,255,.10);
+      border-radius: 16px;
+      background: rgba(17,26,51,.55);
+      overflow:hidden;
+    }
+    details + details{margin-top:10px}
+    summary{
+      cursor:pointer;
+      list-style:none;
+      padding:12px 14px;
+      display:flex; align-items:center; justify-content:space-between; gap:10px;
+      background: linear-gradient(90deg, rgba(255,255,255,.06), rgba(255,255,255,.02));
+      border-bottom:1px solid rgba(255,255,255,.08);
+      user-select:none;
+    }
+    summary::-webkit-details-marker{display:none}
+    .sumL{
+      display:flex; flex-direction:column; gap:3px;
+    }
+    .sumT{
+      font-size:14.5px; font-weight:750;
+    }
+    .sumS{
+      font-size:12.5px; color:var(--muted); line-height:1.5;
+    }
+    .chev{
+      width:34px;height:34px; flex:0 0 auto;
+      border-radius:10px;
+      display:grid; place-items:center;
+      border:1px solid rgba(255,255,255,.12);
+      background: rgba(11,16,32,.55);
+      color: rgba(234,240,255,.9);
+      font-family: var(--mono);
+    }
+    details[open] .chev{transform: rotate(90deg)}
+    .det{
+      padding:12px 14px 14px;
+      color:var(--muted);
+      line-height:1.7;
+      font-size: 13.5px;
+    }
+    .det b{color:var(--text)}
+    .det code{
+      font-family:var(--mono);
+      font-size:12.7px;
+      color:rgba(234,240,255,.92);
+      background: rgba(0,0,0,.25);
+      border:1px solid rgba(255,255,255,.10);
+      padding:2px 6px;
+      border-radius:9px;
+    }
+    .det ul{margin:.6em 0 .2em 1.2em}
+    .det li{margin:.25em 0}
+    .kpi{
+      display:grid;
+      grid-template-columns: 1fr 1fr;
+      gap:10px;
+      margin-top:10px;
+    }
+    .k{
+      border:1px solid rgba(255,255,255,.10);
+      background: rgba(15,23,48,.55);
+      border-radius: 14px;
+      padding:10px 10px;
+      box-shadow: 0 10px 20px rgba(0,0,0,.20);
+    }
+    .k .t{font-weight:750; color:var(--text); font-size:13.5px}
+    .k .d{color:var(--muted); font-size:12.7px; line-height:1.6; margin-top:4px}
+    @media (max-width:720px){
+      .kpi{grid-template-columns:1fr}
+    }
+
+    .steps{
+      counter-reset: s;
+      padding-left: 0;
+      margin: 0;
+      display:grid;
+      gap:10px;
+    }
+    .step{
+      list-style:none;
+      background: rgba(17,26,51,.55);
+      border:1px solid rgba(255,255,255,.10);
+      border-radius: 16px;
+      padding:12px 12px 12px 14px;
+      display:flex; gap:12px; align-items:flex-start;
+    }
+    .step::before{
+      counter-increment: s;
+      content: counter(s);
+      width:32px; height:32px;
+      display:grid; place-items:center;
+      border-radius:12px;
+      border:1px solid rgba(255,255,255,.12);
+      background: rgba(122,167,255,.14);
+      color: rgba(234,240,255,.95);
+      font-family: var(--mono);
+      font-weight: 800;
+      box-shadow: 0 10px 16px rgba(0,0,0,.22);
+      flex:0 0 auto;
+    }
+    .step .st{
+      display:flex; flex-direction:column; gap:6px;
+    }
+    .step .st b{color:var(--text)}
+    .step .st .m{color:var(--muted); font-size:13.3px; line-height:1.6}
+    .hr{
+      height:1px;background:rgba(255,255,255,.08);margin:12px 0;
+    }
+
+    .footer{
+      margin-top:14px;
+      color:rgba(234,240,255,.55);
+      font-size:12.5px;
+      line-height:1.7;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div class="title">
+        <h1>olive（認証付きVLAN）全体像：<br>WLC・L3・L2・APで「何をどこまで設定するか」</h1>
+        <p class="sub">
+          ゴールは「SSID <b>olive</b> に接続した端末が <b>802.1X（RADIUS）</b> で認証され、
+          ポリシーに応じて <b>VLAN（例：1264 / 1280 / 1284）</b> に収容される」状態です。<br>
+          図は <b>認証（青）</b>・<b>データ（緑）</b>・<b>管理/CAPWAP（黄）</b> の3本立てで描いてあります。
+        </p>
+      </div>
+      <div class="meta">
+        <div class="chip"><b>青</b>：認証（RADIUS / 802.1X）</div>
+        <div class="chip"><b>緑</b>：データ（VLANで収容 → L3でルーティング）</div>
+        <div class="chip"><b>黄</b>：管理（AP⇄WLC / CAPWAP / 管理VLAN）</div>
+      </div>
+    </header>
+
+    <div class="card">
+      <div class="hd">
+        <h2>1枚図解（トポロジ & 通信フロー）</h2>
+        <div class="legend">
+          <span class="pill"><b>管理VLAN</b>：<span class="mono">1221</span>（例）</span>
+          <span class="pill"><b>認証VLAN候補</b>：<span class="mono">1264</span> / <span class="mono">1280</span> / <span class="mono">1284</span></span>
+          <span class="pill"><b>プロトコル</b>：<span class="mono">CAPWAP</span> / <span class="mono">RADIUS</span> / <span class="mono">DHCP</span></span>
+        </div>
+      </div>
+
+      <div class="diagram">
+        <svg viewBox="0 0 1200 720" role="img" aria-label="olive 認証付きVLANの全体像：WLC、L3、L2、AP、RADIUS、DHCP">
+          <defs>
+            <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0" stop-color="rgba(122,167,255,.22)"/>
+              <stop offset="1" stop-color="rgba(104,245,179,.10)"/>
+            </linearGradient>
+
+            <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+              <path d="M 32 0 L 0 0 0 32" fill="none" stroke="rgba(255,255,255,.05)" stroke-width="1"/>
+            </pattern>
+
+            <marker id="arrowA" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+              <path d="M0,0 L12,6 L0,12 Z" fill="rgba(122,167,255,.95)"/>
+            </marker>
+            <marker id="arrowD" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+              <path d="M0,0 L12,6 L0,12 Z" fill="rgba(104,245,179,.95)"/>
+            </marker>
+            <marker id="arrowM" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto">
+              <path d="M0,0 L12,6 L0,12 Z" fill="rgba(255,210,122,.95)"/>
+            </marker>
+          </defs>
+
+          <!-- background -->
+          <rect x="0" y="0" width="1200" height="720" fill="url(#grid)" opacity="1"/>
+          <rect x="20" y="20" width="1160" height="680" rx="22" fill="rgba(0,0,0,.16)" stroke="rgba(255,255,255,.07)"/>
+
+          <!-- Zones -->
+          <rect x="50" y="70" width="430" height="600" rx="22" fill="rgba(17,26,51,.25)" stroke="rgba(255,255,255,.06)"/>
+          <text x="70" y="105" class="svg-text" font-size="16" font-weight="800">無線側（端末〜AP）</text>
+
+          <rect x="500" y="70" width="650" height="600" rx="22" fill="rgba(17,26,51,.25)" stroke="rgba(255,255,255,.06)"/>
+          <text x="520" y="105" class="svg-text" font-size="16" font-weight="800">有線側（SW・WLC・認証/DHCP）</text>
+
+          <!-- Nodes -->
+          <!-- Clients -->
+          <rect x="90" y="160" width="210" height="118" rx="18" class="box"/>
+          <text x="110" y="192" class="svg-text label">端末（生徒/教職員）</text>
+          <text x="110" y="218" class="svg-muted small">SSID: olive に接続</text>
+          <rect x="110" y="236" width="170" height="26" rx="13" class="tag"/>
+          <text x="124" y="255" class="svg-text small">802.1X（EAP）</text>
+
+          <!-- AP -->
+          <rect x="90" y="325" width="210" height="150" rx="18" class="box"/>
+          <text x="110" y="357" class="svg-text label">AP（テストAP）</text>
+          <text x="110" y="383" class="svg-muted small">WLCへ Join（CAPWAP）</text>
+          <rect x="110" y="401" width="170" height="26" rx="13" class="tag3"/>
+          <text x="124" y="420" class="svg-text small">管理VLAN（例:1221）</text>
+          <rect x="110" y="431" width="170" height="26" rx="13" class="tag2"/>
+          <text x="124" y="450" class="svg-text small">データはVLANへ収容</text>
+
+          <!-- L2 -->
+          <rect x="330" y="325" width="240" height="150" rx="18" class="box2"/>
+          <text x="350" y="357" class="svg-text label">L2スイッチ（AP収容）</text>
+          <text x="350" y="383" class="svg-muted small">APポート：PoE / VLAN設計</text>
+          <rect x="350" y="401" width="200" height="26" rx="13" class="tag3"/>
+          <text x="364" y="420" class="svg-text small">AP管理VLANを提供</text>
+          <rect x="350" y="431" width="200" height="26" rx="13" class="tag2"/>
+          <text x="364" y="450" class="svg-text small">上位へTrunk（許可VLAN）</text>
+
+          <!-- L3 -->
+          <rect x="610" y="260" width="260" height="165" rx="18" class="box2"/>
+          <text x="630" y="292" class="svg-text label">L3スイッチ（SVI/経路）</text>
+          <text x="630" y="318" class="svg-muted small">VLANのGW（SVI）/ ルーティング</text>
+          <rect x="630" y="336" width="220" height="26" rx="13" class="tag2"/>
+          <text x="644" y="355" class="svg-text small">VLAN1264/1280/1284 等</text>
+          <rect x="630" y="366" width="220" height="26" rx="13" class="tag"/>
+          <text x="644" y="385" class="svg-text small">DHCP relay（helper）</text>
+
+          <!-- WLC -->
+          <rect x="610" y="450" width="260" height="200" rx="18" class="box"/>
+          <text x="630" y="482" class="svg-text label">WLC（コントローラ）</text>
+          <text x="630" y="508" class="svg-muted small">SSID olive / 認証 / VLAN割当</text>
+          <rect x="630" y="526" width="220" height="26" rx="13" class="tag3"/>
+          <text x="644" y="545" class="svg-text small">管理IF（例: VLAN1221）</text>
+          <rect x="630" y="556" width="220" height="26" rx="13" class="tag2"/>
+          <text x="644" y="575" class="svg-text small">Dynamic IF（VLAN1264等）</text>
+          <rect x="630" y="586" width="220" height="26" rx="13" class="tag"/>
+          <text x="644" y="605" class="svg-text small">RADIUS / AAA Override</text>
+
+          <!-- RADIUS/NPS -->
+          <rect x="910" y="190" width="220" height="150" rx="18" class="box"/>
+          <text x="930" y="222" class="svg-text label">RADIUS（NPS等）</text>
+          <text x="930" y="248" class="svg-muted small">認証/認可（ポリシー）</text>
+          <rect x="930" y="266" width="180" height="26" rx="13" class="tag"/>
+          <text x="944" y="285" class="svg-text small">Access-Accept</text>
+          <rect x="930" y="296" width="180" height="26" rx="13" class="tag2"/>
+          <text x="944" y="315" class="svg-text small">VLAN属性を返す</text>
+
+          <!-- DHCP -->
+          <rect x="910" y="365" width="220" height="120" rx="18" class="box2"/>
+          <text x="930" y="397" class="svg-text label">DHCP（サーバ）</text>
+          <text x="930" y="423" class="svg-muted small">各VLANのスコープ</text>
+          <rect x="930" y="441" width="180" height="26" rx="13" class="tag2"/>
+          <text x="944" y="460" class="svg-text small">IP配布</text>
+
+          <!-- Upstream -->
+          <rect x="910" y="520" width="220" height="130" rx="18" class="box2"/>
+          <text x="930" y="552" class="svg-text label">上位/インターネット</text>
+          <text x="930" y="578" class="svg-muted small">FW/ルータ/学内外</text>
+          <rect x="930" y="596" width="180" height="26" rx="13" class="tag2"/>
+          <text x="944" y="615" class="svg-text small">VLAN間/外部通信</text>
+
+          <!-- Flows -->
+          <!-- Mgmt: AP <-> WLC CAPWAP -->
+          <path d="M 195 325 C 240 290, 470 270, 610 520" class="flow-mgmt" marker-end="url(#arrowM)"/>
+          <text x="285" y="288" class="svg-text small" fill="rgba(255,210,122,.95)">管理：CAPWAP（AP⇄WLC）</text>
+          <text x="285" y="308" class="svg-muted small">（例）UDP 5246/5247</text>
+
+          <!-- Data: Client -> AP -> L2 -> L3 -> Upstream -->
+          <path d="M 300 220 C 370 240, 410 300, 450 325" class="flow-data" marker-end="url(#arrowD)"/>
+          <path d="M 570 400 C 600 430, 600 460, 610 500" class="flow-data" marker-end="url(#arrowD)"/>
+          <path d="M 870 340 C 900 370, 900 540, 910 585" class="flow-data" marker-end="url(#arrowD)"/>
+          <text x="330" y="252" class="svg-text small" fill="rgba(104,245,179,.95)">データ：端末→AP→SW→L3→上位</text>
+          <text x="330" y="272" class="svg-muted small">（VLANタグ付きで収容 → L3がGW）</text>
+
+          <!-- Auth: Client (via WLC) -> RADIUS -->
+          <path d="M 610 520 C 770 440, 860 350, 910 265" class="flow-auth" marker-end="url(#arrowA)"/>
+          <text x="740" y="430" class="svg-text small" fill="rgba(122,167,255,.95)">認証：WLC→RADIUS（Access-Request）</text>
+          <text x="740" y="450" class="svg-muted small">（例）UDP 1812/1813</text>
+
+          <!-- Auth response: RADIUS -> WLC -->
+          <path d="M 910 285 C 860 400, 770 520, 870 620" class="flow-auth" marker-end="url(#arrowA)"/>
+          <text x="815" y="545" class="svg-text small" fill="rgba(122,167,255,.95)">認可：RADIUS→WLC（VLAN属性付き）</text>
+
+          <!-- DHCP: WLC/L3 -> DHCP server -->
+          <path d="M 750 425 C 830 410, 870 410, 910 425" class="flow-thin"/>
+          <text x="720" y="412" class="svg-muted small">DHCP relay / proxy 経由</text>
+
+          <!-- Callouts -->
+          <rect x="78" y="500" width="500" height="150" rx="18" fill="rgba(0,0,0,.18)" stroke="rgba(255,255,255,.08)"/>
+          <text x="98" y="530" class="svg-text" font-size="15" font-weight="800">ポイント（直感）</text>
+          <text x="98" y="558" class="svg-muted" font-size="13.2">
+            ① SSID oliveに接続 → ② 802.1X認証（RADIUS）→ ③ VLAN決定 → ④ DHCPでIP付与 → ⑤ 通信開始
+          </text>
+          <text x="98" y="586" class="svg-muted" font-size="13.2">
+            「VLANを決める」のは L2/L3 ではなく、基本は <tspan fill="rgba(122,167,255,.95)" font-weight="700">WLC（AAA Override）</tspan>。
+            ただし <tspan fill="rgba(104,245,179,.95)" font-weight="700">VLANを通す</tspan> のは L2/L3。
+          </text>
+          <text x="98" y="614" class="svg-muted" font-size="13.2">
+            つまり：<tspan fill="rgba(122,167,255,.95)" font-weight="700">認証＝WLC/RADIUS</tspan> と
+            <tspan fill="rgba(104,245,179,.95)" font-weight="700">運搬＝スイッチ</tspan> を分離して考えると崩れません。
+          </text>
+        </svg>
+      </div>
+
+      <div class="bd">
+        <p class="note">
+          ※上のVLAN番号は「例（あなたの環境でよく出てくる値）」として置いています。実際は <b>L3のSVI（Gateway）</b> と <b>DHCPスコープ</b> が正本です。<br>
+          以降の「概略」は、この図の対応関係が頭に入れば十分に追えます。
+        </p>
+      </div>
+    </div>
+
+    <div class="grid">
+      <!-- LEFT: Steps -->
+      <div class="card">
+        <div class="hd">
+          <h2>設定の順番（概略）—「崩れない」進め方</h2>
+        </div>
+        <div class="bd">
+          <ol class="steps">
+            <li class="step">
+              <div class="st">
+                <div><b>WLC：Dynamic Interface（VLAN器）</b> を作る</div>
+                <div class="m">VLAN1264/1280/1284 等を “WLCの出口” として定義。ここがないと後でSSIDに紐づけられません。</div>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="st">
+                <div><b>L2：WLC⇄L2 / L2⇄L3 の Trunk</b> を整える</div>
+                <div class="m">「VLANを通す」土台。許可VLAN・Native VLAN・STP/PortFast/BPDU Guardなど。</div>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="st">
+                <div><b>L3：SVI（GW）/ ルーティング / DHCP helper</b></div>
+                <div class="m">VLANのゲートウェイ、IP払い出し（DHCP relay）、外部への経路。ここが “IPが出ない” の主因になりがち。</div>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="st">
+                <div><b>RADIUS（NPS等）：EAP/証明書/ポリシー</b></div>
+                <div class="m">認証方式（PEAP/EAP-TLS等）と、ユーザー/グループ→VLANの対応。返す属性を決める。</div>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="st">
+                <div><b>WLC：RADIUS登録 + WLAN(SSID) “olive” 作成</b></div>
+                <div class="m">WLANのSecurity(802.1X)、AAA Override、（必要なら）WLAN Interfaceの既定VLANを設定。</div>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="st">
+                <div><b>AP：Join / AP Group / RF / 動作モード</b></div>
+                <div class="m">Joinできる状態（管理VLAN/疎通）→ 期待するSSIDが出る → 期待通りのVLANに入る、の順で確認。</div>
+              </div>
+            </li>
+
+            <li class="step">
+              <div class="st">
+                <div><b>検証：認証 → VLAN割当 → DHCP → 通信</b></div>
+                <div class="m">失敗している段階を切り分け：①認証NG ②VLAN属性反映NG ③DHCP NG ④経路/ACL NG。</div>
+              </div>
+            </li>
+          </ol>
+
+          <div class="hr"></div>
+
+          <p class="note">
+            重要：<b>「olive＝認証VLAN」</b>の核心は、<b>RADIUSが返した VLAN 属性をWLCが受けてクライアントを収容する</b>ところです。<br>
+            スイッチは “そのVLANを通せる/ルーティングできる” の責務。ここを混ぜると迷子になります。
+          </p>
+        </div>
+      </div>
+
+      <!-- RIGHT: Device responsibilities -->
+      <div class="card">
+        <div class="hd">
+          <h2>機器ごとの役割（何をどこで設定する？）</h2>
+        </div>
+        <div class="bd">
+          <details open>
+            <summary>
+              <div class="sumL">
+                <div class="sumT">無線LANコントローラー（WLC）</div>
+                <div class="sumS">SSID / 認証（802.1X）/ VLAN割当（AAA Override）/ AP管理（Join）</div>
+              </div>
+              <div class="chev">›</div>
+            </summary>
+            <div class="det">
+              <b>WLCでやること（概略）</b>
+              <ul>
+                <li><b>管理IF</b>：管理VLAN（例 <code>1221</code>）で疎通・管理（APも基本ここでJoin）</li>
+                <li><b>Dynamic Interface</b>：各ユーザーVLANの “出口” を作る（例 <code>1264/1280/1284</code>）</li>
+                <li><b>RADIUS Servers</b>：NPS等のIP/secret、タイムアウト等</li>
+                <li><b>WLAN(SSID) olive</b>：WPA2/WPA3-Enterprise、<b>802.1X</b>、<b>AAA Override</b>（RADIUSのVLAN属性を反映）</li>
+                <li><b>AP Group</b>：テストAPだけを “テスト用グループ” に入れ、本番SSIDの誤放出を防ぐ</li>
+              </ul>
+
+              <div class="kpi">
+                <div class="k">
+                  <div class="t">WLCの責務（覚え方）</div>
+                  <div class="d">“誰をどのVLANへ入れるか” を決めるのはWLC（とRADIUS）。</div>
+                </div>
+                <div class="k">
+                  <div class="t">失敗しやすい所</div>
+                  <div class="d"><code>AAA Override</code> 未有効 / Dynamic IF未作成 / RADIUS疎通NG / 証明書不備。</div>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details>
+            <summary>
+              <div class="sumL">
+                <div class="sumT">L3スイッチ（コア/ディストリ）</div>
+                <div class="sumS">SVI（GW）/ ルーティング / DHCP relay / ACL / 上位接続</div>
+              </div>
+              <div class="chev">›</div>
+            </summary>
+            <div class="det">
+              <b>L3でやること（概略）</b>
+              <ul>
+                <li><b>SVI（VLANインターフェース）</b>：各VLANのデフォルトGW（例：<code>Vlan1264</code>, <code>Vlan1280</code> ...）</li>
+                <li><b>DHCP relay（helper）</b>：DHCPサーバに中継（スコープ整合が必要）</li>
+                <li><b>経路制御</b>：VLAN間通信、上位（FW/ルータ）へのスタティック/OSPF等</li>
+                <li><b>ACL</b>：校務系/学習系/寮などの分離ポリシー（“通る/通らない” をここで担保）</li>
+              </ul>
+
+              <div class="kpi">
+                <div class="k">
+                  <div class="t">L3の責務（覚え方）</div>
+                  <div class="d">“VLANの外へ出す” のがL3。IPが付いても通信できない時は、まずL3を見る。</div>
+                </div>
+                <div class="k">
+                  <div class="t">失敗しやすい所</div>
+                  <div class="d">SVIのマスク違い / helper先違い / 上位経路不足 / ACLで遮断。</div>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details>
+            <summary>
+              <div class="sumL">
+                <div class="sumT">L2スイッチ（アクセス）</div>
+                <div class="sumS">APポート / Trunk許可VLAN / PoE / STP安全策</div>
+              </div>
+              <div class="chev">›</div>
+            </summary>
+            <div class="det">
+              <b>L2でやること（概略）</b>
+              <ul>
+                <li><b>AP接続ポート</b>：PoE、有効化、（設計により）access or trunk</li>
+                <li><b>上位/隣接への trunk</b>：WLCやL3へ、必要VLAN（例：1221/1264/1280/1284）を許可</li>
+                <li><b>STP/保護</b>：PortFast, BPDU Guard, storm-control 等で事故を抑える</li>
+              </ul>
+
+              <div class="kpi">
+                <div class="k">
+                  <div class="t">L2の責務（覚え方）</div>
+                  <div class="d">“VLANを運ぶ” のがL2。VLANが通っていないと、WLCが決めても届かない。</div>
+                </div>
+                <div class="k">
+                  <div class="t">失敗しやすい所</div>
+                  <div class="d">Trunkのallowed不足 / native不一致 / APポートのVLAN設計ミス。</div>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details>
+            <summary>
+              <div class="sumL">
+                <div class="sumT">AP（アクセスポイント）</div>
+                <div class="sumS">WLC Join / モード / AP Group / 無線品質（RF）</div>
+              </div>
+              <div class="chev">›</div>
+            </summary>
+            <div class="det">
+              <b>APでやること（概略）</b>
+              <ul>
+                <li><b>Join</b>：管理VLANでIP取得 → WLCへCAPWAP接続</li>
+                <li><b>所属</b>：テスト用AP Groupへ入れて、安全にSSID検証</li>
+                <li><b>RF</b>：電波出力/チャネル（まずは既存の自動制御に乗せる）</li>
+              </ul>
+
+              <div class="kpi">
+                <div class="k">
+                  <div class="t">APの責務（覚え方）</div>
+                  <div class="d">APは“電波の口”と“WLCへのトンネル終端”。認証・VLAN決定は基本WLC側。</div>
+                </div>
+                <div class="k">
+                  <div class="t">失敗しやすい所</div>
+                  <div class="d">Joinできない（DHCP/疎通/ACL） / 誤グループ所属で本番SSIDが出る。</div>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <details>
+            <summary>
+              <div class="sumL">
+                <div class="sumT">RADIUS（NPS等）/ AD・ID基盤 / DHCP</div>
+                <div class="sumS">認証方式・証明書・ポリシー / VLAN属性返却 / IP配布</div>
+              </div>
+              <div class="chev">›</div>
+            </summary>
+            <div class="det">
+              <b>RADIUS/DHCPでやること（概略）</b>
+              <ul>
+                <li><b>RADIUS</b>：EAP方式（PEAP/EAP-TLSなど）、証明書、ユーザー/端末グループ条件</li>
+                <li><b>VLAN返却属性</b>：一般に <code>Tunnel-Type</code>, <code>Tunnel-Medium-Type</code>, <code>Tunnel-Private-Group-ID</code></li>
+                <li><b>Accounting（任意）</b>：接続ログ・監査が必要なら有効化</li>
+                <li><b>DHCP</b>：各VLANのスコープ（DNS/ゲートウェイ/リース等）</li>
+              </ul>
+
+              <div class="kpi">
+                <div class="k">
+                  <div class="t">RADIUSの責務（覚え方）</div>
+                  <div class="d">“この人（端末）はどこに入れて良いか” を決める（VLAN属性を返す）。</div>
+                </div>
+                <div class="k">
+                  <div class="t">失敗しやすい所</div>
+                  <div class="d">証明書期限/信頼不備、ポリシー順序ミス、属性未返却、shared secret不一致。</div>
+                </div>
+              </div>
+            </div>
+          </details>
+
+          <div class="footer">
+            Tip：この図の順番で“層”を積むと、トラブル時に「どの層で止まっているか」がすぐ分かります。<br>
+            次のステップでは、あなたの現状（WLCのDynamic Interfaceの有無、L2のトランク状況、L3のSVI/Helper状況）を確認しながら一段ずつ進めます。
+          </div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+</body>
+</html>
